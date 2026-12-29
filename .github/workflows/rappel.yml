@@ -1,0 +1,97 @@
+# Rappels de Cadence C2 : envoie une notification qui ouvre une question éclair.
+# Secret nécessaire : RAPPEL_CONFIG (bouton « Copier la clé de rappel » dans l'app).
+name: Rappel Cadence
+
+on:
+  # Un créneau par heure. Chaque jour, 3 ou 4 sont tirés au sort.
+  # Pour changer la plage horaire, ajoute ou retire des lignes.
+  schedule:
+    - { cron: "7 9 * * *", timezone: "Europe/Paris" }
+    - { cron: "41 10 * * *", timezone: "Europe/Paris" }
+    - { cron: "19 11 * * *", timezone: "Europe/Paris" }
+    - { cron: "33 12 * * *", timezone: "Europe/Paris" }
+    - { cron: "12 13 * * *", timezone: "Europe/Paris" }
+    - { cron: "48 14 * * *", timezone: "Europe/Paris" }
+    - { cron: "26 15 * * *", timezone: "Europe/Paris" }
+    - { cron: "53 16 * * *", timezone: "Europe/Paris" }
+    - { cron: "9 17 * * *", timezone: "Europe/Paris" }
+    - { cron: "37 18 * * *", timezone: "Europe/Paris" }
+    - { cron: "21 19 * * *", timezone: "Europe/Paris" }
+    - { cron: "44 20 * * *", timezone: "Europe/Paris" }
+    - { cron: "14 21 * * *", timezone: "Europe/Paris" }
+  workflow_dispatch:           # bouton « Run workflow » : envoie toujours
+
+permissions: {}
+
+jobs:
+  rappel:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tirer au sort les heures du jour
+        id: tirage
+        env:
+          CRENEAU: ${{ github.event.schedule }}
+          CRENEAUX: "9 10 11 12 13 14 15 16 17 18 19 20 21"
+        run: |
+          node <<'JS'
+          const { createHash } = require("crypto");
+          const { appendFileSync } = require("fs");
+          const hash = (text) => createHash("sha256").update(text).digest("hex");
+          // Le tirage dépend de la date : toutes les exécutions du jour trouvent le même
+          const day = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" });
+          const wanted = 3 + (parseInt(hash(day).slice(0, 2), 16) % 2);
+          const hours = process.env.CRENEAUX.split(" ").map(Number);
+          const chosen = [];
+          for (const h of hours.sort((a, b) => hash(day + a).localeCompare(hash(day + b)))) {
+            // jamais deux heures qui se suivent
+            if (chosen.length < wanted && chosen.every((c) => Math.abs(c - h) > 1)) chosen.push(h);
+          }
+          const slot = process.env.CRENEAU;
+          const send = !slot || chosen.includes(Number(slot.split(" ")[1]));
+          console.log("Heures du jour : " + chosen.sort((a, b) => a - b).map((h) => h + " h").join(", "));
+          console.log(send ? "Envoi." : "Pas à cette heure.");
+          appendFileSync(process.env.GITHUB_OUTPUT, "envoyer=" + send + "\n");
+          JS
+      - if: steps.tirage.outputs.envoyer == 'true'
+        run: npm install --no-save --no-fund --no-audit web-push@3.6.7
+      - name: Envoyer la notification
+        if: steps.tirage.outputs.envoyer == 'true'
+        env:
+          RAPPEL_CONFIG: ${{ secrets.RAPPEL_CONFIG }}
+        run: |
+          node <<'JS'
+          const webpush = require("web-push");
+          if (!process.env.RAPPEL_CONFIG) {
+            console.log("Secret RAPPEL_CONFIG absent : rien à envoyer.");
+            process.exit(0);
+          }
+          const messages = [
+            "Une carte, trente secondes. Tu l'as encore en tête ?",
+            "Question rapide : sauras-tu compléter la phrase ?",
+            "Petit rappel : une expression t'attend.",
+            "Trente secondes d'anglais maintenant ?",
+          ];
+          (async () => {
+            try {
+              const { sub, publicKey, privateKey, url } = JSON.parse(process.env.RAPPEL_CONFIG);
+              const payload = JSON.stringify({
+                web_push: 8030,
+                notification: {
+                  title: "Question éclair",
+                  body: messages[Math.floor(Math.random() * messages.length)],
+                  navigate: url + "#quiz",
+                },
+              });
+              await webpush.sendNotification(sub, payload, {
+                TTL: 2 * 3600, // un rappel de plus de 2 h n'a plus d'intérêt
+                vapidDetails: { subject: url, publicKey, privateKey },
+              });
+              console.log("Rappel envoyé.");
+            } catch (error) {
+              // Le dépôt est public : on n'écrit jamais la clé ni l'adresse d'envoi dans les journaux
+              console.log("Envoi impossible" + (error.statusCode ? " (code " + error.statusCode + ")" : "") + ".");
+              console.log("Dans l'app : Réglages, Rappels, réactive puis remplace le secret RAPPEL_CONFIG.");
+              process.exit(1);
+            }
+          })();
+          JS
