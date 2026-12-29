@@ -1,5 +1,5 @@
 // Cadence C2 - Service Worker. Change VERSION a chaque mise a jour.
-const VERSION = "cadence-ec998347";
+const VERSION = "cadence-57541afd";
 const PREFIX = "cadence-";
 const MEDIA = "cadence-media"; // voix et moteur
 const SHELL = ["./", "./index.html", "./manifest.json", "./icon-180.png", "./icon-192.png", "./icon-512.png", "./icon-maskable-512.png"];
